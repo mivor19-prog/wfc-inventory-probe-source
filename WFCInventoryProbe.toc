@@ -1,0 +1,5 @@
+## Interface: 16001
+## Title: WFC Inventory Probe
+## Notes: Disposable, manual read-only diagnostic; no persistent data
+## Version: 0.1.1
+WFCInventoryProbe.lua
