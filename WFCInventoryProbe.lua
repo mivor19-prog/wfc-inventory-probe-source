@@ -1,4 +1,4 @@
--- WFC-P0-INV-001-R2: one manually selected ordinary bag, two matching reads.
+-- WFC-P0-INV-001-R3: one manually selected ordinary bag, two matching reads.
 -- No frames, events, timers, persistence, action execution, or external transfers.
 local KEY, ALIAS = "WFCINVPROBE", "/wfcscan"
 local MAX_INT, MAX_SLOTS = 2147483647, 40
@@ -21,6 +21,7 @@ end
 
 local function runInternal(input)
     local failure
+    local stage = "INPUT"
     local function fail(reason)
         failure = reason
         error("WFC stopped", 0)
@@ -60,38 +61,56 @@ local function runInternal(input)
         end
         local bag = input == "" and 0 or tonumber(input)
         if type(issecrettable) ~= "function" then fail("GUARD") end
+        stage = "BUILD"
         local version, build, _, iface = call(requireFunction(GetBuildInfo))
+        stage = "IDENTITY_FIELDS"
         if guard(version) ~= "1.60.1" or guard(build) ~= "71619" or guard(iface) ~= 16001
-            or guard(WOW_PROJECT_ID) ~= 18 or guard(_VERSION) ~= "Lua 5.1"
-            or guard(call(requireFunction(GetLocale))) ~= "enUS" then fail("IDENTITY") end
+            or guard(WOW_PROJECT_ID) ~= 18 or guard(_VERSION) ~= "Lua 5.1" then fail("IDENTITY") end
+        stage = "LOCALE"
+        if guard(call(requireFunction(GetLocale))) ~= "enUS" then fail("IDENTITY") end
+        stage = "BAG_ENUM"
         local bagIndex = member(Enum, "BagIndex")
         local enumKey = bag == 0 and "Backpack" or "Bag_" .. bag
         if member(bagIndex, enumKey) ~= bag then fail("IDENTITY") end
+        stage = "COMBAT_LOOKUP"
         local combat = requireFunction(member(C_RestrictedActions, "InCombatLockdown"))
         local function context()
             local value = guard(call(combat))
             if type(value) ~= "boolean" or value ~= false then fail("CONTEXT") end
         end
+        stage = "COMBAT_BEFORE"
         context()
+        stage = "CAPACITY_LOOKUP"
         local capacity = requireFunction(member(C_Container,"GetContainerNumSlots"))
+        stage = "FREE_LOOKUP"
         local freeSlots = requireFunction(member(C_Container,"GetContainerNumFreeSlots"))
+        stage = "ITEM_ID_LOOKUP"
         local itemID = requireFunction(member(C_Container,"GetContainerItemID"))
+        stage = "ITEM_INFO_LOOKUP"
         local itemInfo = requireFunction(member(C_Container,"GetContainerItemInfo"))
+        stage = "NAME_LOOKUP"
         local itemName = requireFunction(member(C_Item,"GetItemNameByID"))
+        stage = "PRICE_LOOKUP"
         local itemMeta = requireFunction(member(C_Item,"GetItemInfo"))
-        local function counts()
+        local function counts(second)
+            stage = second and "CAPACITY_SECOND" or "CAPACITY_FIRST"
             local cap = integer(call(capacity,bag), bag == 0 and 1 or 0, MAX_SLOTS)
+            stage = second and "FREE_SECOND" or "FREE_FIRST"
             local free, family = call(freeSlots,bag)
             integer(free,0,cap)
             guard(family)
             if family ~= nil then integer(family,0,MAX_INT) end
             return cap, free, family
         end
-        local function readSlot(slot)
+        local function readSlot(slot,second)
+            stage = second and "SLOT_ID_SECOND" or "SLOT_ID_FIRST"
             local id = guard(call(itemID,bag,slot))
+            stage = second and "SLOT_INFO_SECOND" or "SLOT_INFO_FIRST"
             local info = guard(call(itemInfo,bag,slot))
             if id == nil and info == nil then return nil,nil end
+            stage = second and "SLOT_ID_SECOND" or "SLOT_ID_FIRST"
             integer(id,1,MAX_INT)
+            stage = second and "SLOT_COUNT_SECOND" or "SLOT_COUNT_FIRST"
             if not publicTable(info) then fail("GUARD") end
             local qty = integer(member(info,"stackCount"),1,MAX_INT)
             return id,qty
@@ -107,7 +126,9 @@ local function runInternal(input)
                 empty = empty+1
                 lines[#lines+1] = "slot="..slot.." EMPTY"
             else
+                stage = "ITEM_NAME"
                 local name, nameValid = metadataName(call(itemName,id))
+                stage = "ITEM_PRICE"
                 -- The eleventh data return only; other returns intentionally discarded.
                 local ok, _, _, _, _, _, _, _, _, _, _, price = pcall(itemMeta,id)
                 if not ok then fail("API") end
@@ -117,15 +138,21 @@ local function runInternal(input)
                 lines[#lines+1] = "slot="..slot.." id="..id.." qty="..qty.." name="..name.." unitCopper="..priceText
             end
         end
+        stage = "FREE_CHECK"
         if empty ~= free then fail("DATA") end
+        stage = "COMBAT_RECHECK"
         context()
-        local cap2,free2,family2 = counts()
+        local cap2,free2,family2 = counts(true)
+        stage = "COUNTS_COMPARE"
         if cap2 ~= cap or free2 ~= free or family2 ~= family then fail("CHANGED") end
         for slot=1,cap do
-            local id,qty = readSlot(slot)
+            local id,qty = readSlot(slot,true)
+            stage = "SLOT_COMPARE"
             if id ~= rows[slot].id or qty ~= rows[slot].qty then fail("CHANGED") end
         end
+        stage = "COMBAT_FINAL"
         context()
+        stage = "OUTPUT_BOUNDS"
         lines[#lines+1] = partial and "WFC PARTIAL_METADATA" or "WFC COMPLETE_SAMPLE"
         if #lines > MAX_SLOTS+2 then fail("INTERNAL") end
         for i=1,#lines do if #lines[i] > 160 then fail("INTERNAL") end end
@@ -133,7 +160,7 @@ local function runInternal(input)
     end
     local ok, lines = pcall(snapshot)
     if not ok then
-        print("WFC ABORT "..(failure or "INTERNAL"))
+        print("WFC ABORT "..(failure or "INTERNAL").." stage="..stage)
         return
     end
     for i=1,#lines do print(lines[i]) end
