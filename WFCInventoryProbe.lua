@@ -1,4 +1,4 @@
--- WFC-P0-INV-001-R3: one manually selected ordinary bag, two matching reads.
+-- WFC-P0-INV-001-R4: one manually selected ordinary bag, two matching reads.
 -- No frames, events, timers, persistence, action execution, or external transfers.
 local KEY, ALIAS = "WFCINVPROBE", "/wfcscan"
 local MAX_INT, MAX_SLOTS = 2147483647, 40
@@ -73,7 +73,7 @@ local function runInternal(input)
         local enumKey = bag == 0 and "Backpack" or "Bag_" .. bag
         if member(bagIndex, enumKey) ~= bag then fail("IDENTITY") end
         stage = "COMBAT_LOOKUP"
-        local combat = requireFunction(member(C_RestrictedActions, "InCombatLockdown"))
+        local combat = requireFunction(InCombatLockdown)
         local function context()
             local value = guard(call(combat))
             if type(value) ~= "boolean" or value ~= false then fail("CONTEXT") end
